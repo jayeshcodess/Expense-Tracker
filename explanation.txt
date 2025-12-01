@@ -1,0 +1,255 @@
+EXPENSE TRACKER - SETUP ISSUES AND SOLUTIONS
+=============================================
+
+PROJECT: Full-stack Expense Tracker with Express + TypeScript + PostgreSQL + Prisma
+DATE: December 1, 2025
+
+ISSUES ENCOUNTERED AND SOLUTIONS:
+==================================
+
+1. MISSING @types/cors PACKAGE
+-------------------------------
+Problem:
+- Installed 'cors' package but got TypeScript error: "Could not find a declaration file for module 'cors'"
+- TypeScript couldn't find type definitions for the cors package
+
+Solution:
+npm install -D @types/cors
+
+Explanation:
+- When using TypeScript with JavaScript packages, you need separate type definition packages
+- Type definitions are usually named @types/<package-name>
+- These should be installed as devDependencies
+
+
+2. ES MODULE CONFIGURATION ERROR
+---------------------------------
+Problem:
+- Error: "ECMAScript imports and exports cannot be written in a CommonJS file under 'verbatimModuleSyntax'"
+- Using import/export syntax but Node.js didn't recognize it as ES modules
+
+Solution:
+Add "type": "module" to package.json
+
+Explanation:
+- TypeScript config had "verbatimModuleSyntax": true and "module": "nodenext"
+- This requires explicit ES module configuration in package.json
+- Without "type": "module", Node.js treats files as CommonJS by default
+
+
+3. INCORRECT IMPORT FILE EXTENSION
+-----------------------------------
+Problem:
+- Error: "An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled"
+- Used: import router from './routes/index.ts'
+
+Solution:
+Change to: import router from './routes/index.js'
+
+Explanation:
+- With ES modules in TypeScript, you must use .js extension in imports (not .ts)
+- TypeScript doesn't rewrite import paths during compilation
+- You reference the compiled output extension (.js), not the source extension (.ts)
+- This is a TypeScript + ES modules requirement
+
+
+4. PRISMA CLIENT GENERATION ISSUES
+-----------------------------------
+Problem:
+- Error: "Module '@prisma/client' has no exported member 'PrismaClient'"
+- Later: "Expected 1 arguments, but got 0" when creating PrismaClient instance
+
+Root Cause:
+- Prisma schema had generator provider set to "prisma-client" (Accelerate mode)
+- This mode requires 'accelerateUrl' parameter which we weren't providing
+- Generated client had wrong configuration baked into it
+
+Solution Steps:
+a) Changed prisma/schema.prisma:
+   FROM: provider = "prisma-client"
+   TO:   provider = "prisma-client-js"
+
+b) Deleted generated folder completely:
+   rm -rf generated
+
+c) Regenerated Prisma Client:
+   npx prisma generate
+
+Explanation:
+- "prisma-client" is for Prisma Accelerate (cloud proxy service)
+- "prisma-client-js" is the standard generator for direct database access
+- Deleting generated folder was necessary because generate command was using cached files
+- The inlineSchema in generated files still had old "prisma-client" configuration
+
+
+5. CUSTOM PRISMA OUTPUT PATH
+-----------------------------
+Problem:
+- Schema had custom output path: output = "../generated/prisma"
+- Standard import from '@prisma/client' didn't work
+
+Solution:
+Import from custom path: import { PrismaClient } from '../../generated/prisma/client.js'
+
+Explanation:
+- When using custom output path, you must import from that specific location
+- Can't use the standard '@prisma/client' import
+- Must use .js extension (see issue #3)
+
+
+6. REACT ROUTER CODE IN EXPRESS BACKEND
+---------------------------------------
+Problem:
+- src/routes/index.ts had React Router code (RouteObject, lazy loading)
+- This was frontend routing code, not backend API routes
+
+Solution:
+Replaced with Express Router:
+```
+import { Router } from 'express';
+const router = Router();
+router.get('/health', (req, res) => { ... });
+export default router;
+```
+
+Explanation:
+- Backend routes (Express) define API endpoints: GET /api/expenses, POST /api/expenses
+- Frontend routes (React Router) define page navigation: /dashboard, /expenses
+- These are two completely separate routing systems
+- Backend: src/routes/ - Express routes
+- Frontend: client/src/routes/ - React Router routes (when created)
+
+
+7. TYPESCRIPT STRICT MODE - req.params UNDEFINED ERROR
+-------------------------------------------------------
+Problem:
+- Error: "Argument of type 'string | undefined' is not assignable to parameter of type 'string'"
+- Occurred when parsing route params: parseInt(req.params.id)
+- TypeScript strict mode (noUncheckedIndexedAccess: true) treats params as potentially undefined
+
+Solution:
+Use non-null assertion operator:
+const id = parseInt(req.params.id!);
+
+Alternative (more verbose but safer):
+```typescript
+const idParam = req.params.id;
+if (!idParam) {
+    return res.status(400).json({ error: 'ID is required' });
+}
+const id = parseInt(idParam);
+```
+
+Explanation:
+- TypeScript's strict mode is very cautious about indexed access
+- Express route params with `:id` are ALWAYS present when route matches
+- Using `!` tells TypeScript "trust me, this exists"
+- The non-null assertion is safe here because Express guarantees param existence
+- This happened in all controller methods that use route parameters (getCategoryById, updateCategory, deleteCategory, etc.)
+
+
+KEY LEARNINGS:
+==============
+
+1. TypeScript + ES Modules Setup:
+   - Add "type": "module" to package.json
+   - Use .js extensions in imports (not .ts)
+   - Install @types packages for JavaScript libraries
+
+2. Prisma Setup:
+   - Use "prisma-client-js" provider for standard setup
+   - Use "prisma-client" only when using Prisma Accelerate
+   - Delete generated folder if changing generator configuration
+   - Custom output paths require custom import paths
+
+3. Full-Stack Architecture:
+   - Backend (Express) and Frontend (React) are separate
+   - Backend: REST API with Express routes
+   - Frontend: React app with React Router
+   - Backend serves API, frontend consumes it via HTTP requests
+
+4. Project Structure:
+   /expense-tracker (root)
+   ├── src/                    # Backend (Express + TypeScript)
+   │   ├── app.ts              # Express app setup
+   │   ├── routes/             # API routes
+   │   ├── controllers/        # Business logic
+   │   ├── services/           # Database operations
+   │   └── config/             # Configuration (database, etc)
+   ├── server.ts               # Server entry point
+   ├── prisma/                 # Database schema
+   └── client/                 # Frontend (React) - to be created
+
+
+API DEVELOPMENT STRUCTURE:
+==========================
+
+Three-Layer Architecture:
+1. Services Layer (src/services/)
+   - Direct database operations using Prisma
+   - Pure business logic, no HTTP concerns
+   - Example: categoryService.ts, transactionService.ts
+
+2. Controllers Layer (src/controllers/)
+   - Handle HTTP requests and responses
+   - Validate input, handle errors
+   - Call service layer for data operations
+   - Example: categoryController.ts, transactionController.ts
+
+3. Routes Layer (src/routes/)
+   - Define API endpoints and HTTP methods
+   - Map URLs to controller functions
+   - Example: categoryRoutes.ts, transactionRoutes.ts, index.ts
+
+Benefits:
+- Separation of concerns
+- Easy to test each layer independently
+- Reusable service logic
+- Clean and maintainable code
+
+
+COMMANDS USED:
+==============
+
+# Install dependencies
+npm install express @prisma/client cors
+npm install -D typescript @types/node @types/express @types/pg @types/cors prisma tsx
+
+# Prisma setup
+npx prisma init
+npx prisma generate
+npx prisma migrate dev --name init
+
+# Fix Prisma issues (if needed)
+rm -rf generated
+npx prisma generate
+
+# Development
+npm run dev              # Start dev server with hot reload
+npm run build            # Compile TypeScript to JavaScript
+npm start                # Run production build
+
+# Database commands
+npx prisma studio        # Open Prisma Studio (GUI for database)
+npx prisma migrate dev   # Create and apply new migration
+npx prisma db push       # Push schema changes without migration
+
+
+TROUBLESHOOTING TIPS:
+====================
+
+If you get stuck:
+
+1. Import errors → Check file extensions (.js not .ts)
+2. Module errors → Check "type": "module" in package.json
+3. Type errors → Install @types package or use non-null assertions
+4. Prisma errors → Delete generated/ folder and run npx prisma generate
+5. Database errors → Check DATABASE_URL in .env file
+6. Server won't start → Check all imports have .js extensions
+7. Route not found → Check route registration in src/routes/index.ts
+
+Quick fixes:
+- npm install → Installs missing dependencies
+- npx prisma generate → Regenerates Prisma Client
+- rm -rf node_modules && npm install → Fresh install
+- Check terminal for detailed error messages
